@@ -53,5 +53,5 @@ test('version1 restoration reads saved posts even when their rows are completely
  assert.equal(E.compute(C,res.rows).list.length,3);
  C.sourcePosts[0].mark='제외';assert.equal(E.compute(C,[]).list.length,0);
  C.sourcePosts[0].mark='포함';C.sourcePosts[0].date='2026-10-20';
- assert.equal(E.compute(C,[]).list.length,0);
+ assert.equal(E.compute(C,[]).list.length,3);
 });

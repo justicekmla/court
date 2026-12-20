@@ -438,21 +438,22 @@ export function parsePost(C, p) {
   return local; // art === '' → 기소 항목을 찾지 못한 이름
 }
 
-// ---------------------------------------------------------------- 글 고르기 (주 / 수정 / 최종)
+// ---------------------------------------------------------------- 글 고르기 (직접 선택한 모든 글 / 수정 / 최종)
 function namesOf(C, text) { const s = new Set(); for (const [w] of words(text)) if (isKnown(C, w)) s.add(canonicalName(C.nameFix.get(w) || w, C)); return s; }
 // posts: [{id,date,...}] 반환: [{...post, inWeek, mark:'포함'|'제외', markNote}]
 export function markPosts(C, posts, monday, sunday) {
-  const out = posts.map(p => ({ ...p, inWeek: !!p.date && p.date >= monday && p.date <= sunday && cellText(p.text) !== '' }));
+  // The week is metadata only; every explicitly selected post belongs to this list.
+  const out = posts.map(p => ({ ...p, inWeek: !!p.date && p.date >= monday && p.date <= sunday }));
   const auto = new Set();
-  for (const p of out) if (p.inWeek && !p.mark) { p.mark = '포함'; p.markNote = ''; auto.add(p); }
+  for (const p of out) if (!p.mark) { p.mark = '포함'; p.markNote = ''; auto.add(p); }
   const num = p => parseFloat(p.id) || 0;
   for (const r of out) {
-    if (!(r.inWeek && r.title.includes('수정'))) continue;
+    if (!r.title.includes('수정')) continue;
     const root = titleRoot(r.title);
     for (const q of out) if (q !== r && auto.has(q) && num(q) < num(r) && titleRoot(q.title) === root) { q.mark = '제외'; q.markNote = r.id + '번 수정본으로 대체'; }
   }
   for (const r of out) {
-    if (!(r.inWeek && r.title.includes('최종'))) continue;
+    if (!r.title.includes('최종')) continue;
     const fin = namesOf(C, r.text);
     for (const q of out) {
       if (q === r || !auto.has(q) || !(num(q) < num(r)) || q.mark === '제외' || isSummaryTitle(q.title)) continue;
@@ -544,10 +545,10 @@ export function mentionsToRows(C, mentions, midStart = 0) {
 }
 
 // ---------------------------------------------------------------- 정리 전체
-// 글 목록 → (주 선택) → 줄. 반환 {posts(표시용), rows}
+// 직접 선택한 글 목록 → 줄. 반환 {posts(표시용), rows}
 // rows 순서: 일반 글(글 번호 순) → 정리 글(n월 n주). order 값으로 나중에 부서 파일 줄을 사이에 끼운다.
 export function extractWeek(C, posts, monday, sunday) {
-  const marked = markPosts(C, posts, monday, sunday).filter(p => p.inWeek);
+  const marked = markPosts(C, posts, monday, sunday);
   const normal = [], summ = [];
   for (const p of marked) (isSummaryTitle(p.title) ? summ : normal).push(p);
   let all = [], next = 0;
@@ -603,7 +604,6 @@ export function expandSourceRows(C, input) {
     const samePost = r => r.src !== 'file' && postKey(r.post, uploadGroupOf(r)) === key;
     const siblings = rows.filter(r => samePost(r) && !r.added);
     if (!siblings.length && !C.restoreMissingNames) continue;
-    if (C.restoreMissingNames && (!p.date || p.date < addDays(C.baseDate,-6) || p.date > C.baseDate)) continue;
     const parsed = parsePost(C, p);
     if (isMorningSource(p)) {
       refreshMorningRows(C, siblings, parsed);

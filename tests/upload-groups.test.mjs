@@ -10,7 +10,7 @@ const uploadSource = source.slice(source.indexOf('function describePostLocations
 test('any author can be uploaded to each selected work group with original authors preserved',async()=>{
  for(const group of E.GROUPS){
   const refs={roster:[{name:'가상학생',grade:1}],articles:[{art:'Cleaning',pts:1}],dict:[{kw:'청소',art:'Cleaning'}]};
-  const input={value:['김대기','박주영','곽노재','새선생님'].map((user,i)=>['글',i+1,'2026-11-15','12:00',user,'생활','','청소 - 가상학생'].join('\t')).join('\n')};
+  const input={value:['김대기','박주영','곽노재','새선생님'].map((user,i)=>['글',i+1,['2026-11-01','2026-11-15','2026-11-16','2026-10-15'][i],'12:00',user,'생활','','청소 - 가상학생'].join('\t')).join('\n')};
   const original=input.value;
   const docs=new Map(), messages=[], notices=[];
   const box={S:{saving:0,role:'chief',chiefUnlocked:true,docs:{refs}},E,ownedRows,planPostUpload,canonicalString,H:String,confirmBox:(...args)=>notices.push(args),GKEY:{남사감:'m',여사감:'f',인트라넷:'i',아침기:'a'},document:{getElementById:id=>id==='sunday'?{value:'2026-11-15'}:input},sundayOf:()=> '2026-11-15',st:()=>({}),uid:()=> 'rev',toast:m=>messages.push(m),Date,Set,Error,
@@ -24,6 +24,7 @@ test('any author can be uploaded to each selected work group with original autho
   assert(saved.rows.every(r=>r.uploadGroup===group));
   assert.deepEqual(Array.from(saved.rows,r=>r.user),['김대기','박주영','곽노재','새선생님']);
   assert(docs.get('cur/posts').posts.every(p=>p.uploadGroup===group));
+  assert.deepEqual(Array.from(docs.get('cur/posts').posts,p=>p.date),['2026-11-01','2026-11-15','2026-11-16','2026-10-15']);
   input.value=original;
   await box.doOrganize(group);
   assert.match(notices[0][0], /이미 등록/);
@@ -59,8 +60,8 @@ test('first-grade members register their own posts and can append only before ha
  let revision = 0;
  const box = {
   S: { saving: 0, role: 'member', group, docs: { refs } }, E, memberReviewStage, ownedRows, planPostUpload, canonicalString, H: String, confirmBox() {}, GKEY: { 아침기: 'a', 남사감: 'm' },
-  document: { getElementById: id => id === 'paste-a' ? input : null },
-  gdoc: () => docs.get(path), groupWrites, sundayOf: () => sunday, st: () => docs.get('cfg/state'),
+  document: { getElementById: id => ['paste-a','paste-m'].includes(id) ? input : null },
+  gdoc: g => docs.get('cur/g_'+box.GKEY[g]), groupWrites, sundayOf: () => sunday, st: () => docs.get('cfg/state'),
   uid: () => 'rev' + ++revision, toast() {},
   store: { transaction: async fn => fn({ get: async p => docs.get(p), set: (p, d) => docs.set(p, d), del: p => docs.delete(p) }) },
   save: async fn => { await fn(); return true; },
@@ -113,6 +114,21 @@ test('first-grade members register their own posts and can append only before ha
  assert.equal(empty.noPosts, true);
  assert.equal(empty.rows.length, 0);
  assert.equal(docs.get('cur/final').sourceStamps.m, 'v2:pending');
+ // An accidental no-posts selection is reversible by uploading the missing posts.
+ const emptyFinal = docs.get('cur/final');
+ docs.set('cur/final', { ...emptyFinal, reviewed: { m: sourceStamp(empty), a: 'other-approval' } });
+ input.value = pasted(4).replace(sunday, '2026-11-10');
+ await box.doOrganize('남사감');
+ const revived = docs.get('cur/g_m');
+ assert.equal(revived.noPosts, false);
+ assert.equal(revived.done, false);
+ assert.equal(revived.doneAt, null);
+ assert.equal(revived.firstDoneAt, null);
+ assert.equal(memberReviewStage(revived), 'first');
+ assert(revived.rows.length > 0);
+ assert.equal(docs.get('cur/posts').posts.find(p=>p.id==='4').date, '2026-11-10');
+ assert.equal(docs.get('cur/final').reviewed.m, undefined);
+ assert.equal(docs.get('cur/final').reviewed.a, 'other-approval');
 });
 
 test('the selected first-grade group shows the copy guide and paste box before any upload', () => {
@@ -132,6 +148,16 @@ test('the selected first-grade group shows the copy guide and paste box before a
  assert.match(html, /등록하고 크로스체크<\/button><button[^>]+data-act="emptyGroup"[^>]*>이번 주 해당 글 없음/);
  box.S.role = 'member2';
  assert.doesNotMatch(box.viewMember(), /<textarea|help.html/);
+ box.gdoc = () => ({noPosts:true,done:true,revision:'empty'});
+ box.st = () => ({phase:'review'});
+ assert.doesNotMatch(box.viewMember(), /담당 글 넣기|<textarea/);
+ box.S.role = 'member';
+ assert.match(box.viewMember(), /data-act="addMissingPosts">담당 글 넣기/);
+ assert.doesNotMatch(box.viewMember(), /<textarea/);
+ box.S.emptyUpload = 'empty';
+ assert.match(box.viewMember(), /id="paste-a"/);
+ assert.match(box.viewMember(), /게시일 제한 없음/);
+ assert.doesNotMatch(box.viewMember(), /data-act="emptyGroup"/);
 });
 
 test('cross-group uploads show current whole-post status and require confirmation to make a second copy', async () => {

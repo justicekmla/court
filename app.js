@@ -3,7 +3,7 @@ import * as CM from './court-meta.js?v=titles-20261108-4';
 import * as Roster from './roster.js?v=semester-20261107-1';
 import {verifyChiefPassword,parseChiefSetup,validChiefVerifier} from './chief-auth.js?v=semester-20261107-1';
 import { sourceStamp, rowsForGroup, combinedRows, currentStamps as stampsForGroups, reviewSnapshotMatches, memberReviewStage, canonicalString, ownedRows, scopedPosts, planPostUpload } from './review.js?v=post-routing-20261122';
-import * as E from './engine.js?v=manual-roster-20261123';
+import * as E from './engine.js?v=any-post-date-20261220';
 import * as M from './manual.js?v=morning-day-20261122';
 import { createVersion2 } from './version2.js?v=excel-export-20261125';
 import * as IO from './io.js?v=morning-day-20261122';
@@ -32,9 +32,9 @@ if(pendingChiefSetup)history.replaceState(null,'',location.pathname+location.sea
 const S = {
   councilDraft: null, councilBase: null, chiefUnlocked: false, metaResetKeep: false, rosterDraft: null, user: null, role: sessionStorage.getItem('cl-role') || '', group: sessionStorage.getItem('cl-group') || '',
   docs: { refs: undefined, state: undefined, posts: undefined, g_m: undefined, g_f: undefined, g_i: undefined, g_a: undefined, final: undefined, extras: undefined },
-  view: '', modal: null, toast: '', saving: 0, showColors: true, unsub: [], pendingRender: false, openPosts: new Set()
+  view: '', emptyUpload: null, modal: null, toast: '', saving: 0, showColors: true, unsub: [], pendingRender: false, openPosts: new Set()
 };
-function setRole(r, g) { S.chiefUnlocked=false; S.councilDraft=null; S.view=''; chiefVersion=''; S.role = r || ''; S.group = g || ''; sessionStorage.setItem('cl-role', S.role); sessionStorage.setItem('cl-group', S.group); render(); }
+function setRole(r, g) { S.emptyUpload=null; S.chiefUnlocked=false; S.councilDraft=null; S.view=''; chiefVersion=''; S.role = r || ''; S.group = g || ''; sessionStorage.setItem('cl-role', S.role); sessionStorage.setItem('cl-group', S.group); render(); }
 function toast(msg, ms = 2600) { S.toast = msg; renderToast(); clearTimeout(toast.t); toast.t = setTimeout(() => { S.toast = ''; renderToast(); }, ms); }
 function renderToast() { let t = document.getElementById('toast'); if (!t) { t = document.createElement('div'); t.id = 'toast'; document.body.appendChild(t); } t.textContent = S.toast; t.className = S.toast ? 'show' : ''; }
 async function save(fn, okMsg) {
@@ -262,7 +262,7 @@ function viewPaste() {
   return steps(1) + '<div class="panel"><h2>업무별 글 붙여넣기</h2>' +
     '<p class="muted">업무를 고르고 복사한 글을 붙여넣으세요. 정리한 업무는 담당 부원이 바로 크로스체크할 수 있습니다. 같은 업무에 나중에 올라온 글도 추가할 수 있습니다. <a href="help.html" target="_blank">즐겨찾기 설치·사용법</a></p>' +
     '<label>기준 일요일 <input type="date" id="sunday" value="' + H(sun) + '" ' + (st().phase === 'review' ? 'disabled' : '') + ' data-keep="sunday"></label>' +
-    '<p class="muted" id="weekInfo">' + E.fmtMD(E.addDays(sun, -6)) + '(월) ~ ' + E.fmtMD(sun) + '(일) 에 올라온 글만 씁니다</p>' +
+    '<p class="muted" id="weekInfo">정리 기준 주간: ' + E.fmtMD(E.addDays(sun, -6)) + '(월) ~ ' + E.fmtMD(sun) + '(일) · 게시일 제한 없음</p>' +
     UPLOAD_GROUPS.map(g => {
       const k = GKEY[g], d = gdoc(g);
       return '<details class="panel" data-upload="' + k + '"><summary><b>' + g + '</b> · ' + (d ? d.noPosts ? '해당 글 없음' : reviewComplete(d) ? '두 학년 검토 완료' : '크로스체크 가능' : '업로드 대기') + '</summary>' +
@@ -297,7 +297,6 @@ async function doOrganize(group, empty = false, approval) {
   if (!empty && !posts.length) { toast('붙여넣은 글을 읽지 못했습니다.', 5000); return; }
   const monday = E.addDays(sunday, -6);
   const wk = E.extractWeek(Object.assign(E.makeCtx(S.docs.refs, sunday), {femaleDefaultDate: st().courtMeta?.courtDate || sunday}), posts, monday, sunday);
-  if (!empty && !wk.posts.length) { toast('표시된 주간에 올라온 글이 없습니다. 게시일을 확인해 주세요.', 5000); return; }
   let plan, uploaded;
   const ok = await save(async () => {
     if (member && !empty) {
@@ -319,7 +318,7 @@ async function doOrganize(group, empty = false, approval) {
       if ((state.phase === 'review' && state.sunday !== sunday) || (member && state.sunday && state.sunday !== sunday)) {
         throw Error('진행 중인 주의 날짜가 변경되었습니다. 새로고침해 주세요.');
       }
-      if (member && d && memberReviewStage(d) !== 'first') throw Error('이미 1학년 검토를 마친 업무입니다.');
+      if (member && d && memberReviewStage(d) !== 'first' && !(d.noPosts && !empty)) throw Error('이미 1학년 검토를 마친 업무입니다.');
       if (empty && d) throw Error('이미 자료가 등록된 업무입니다.');
       const existing = previous.posts || [];
       plan = planPostUpload(wk.posts, group, existing, groups, final);
@@ -531,11 +530,12 @@ function viewMember() {
     '<button class="primary huge g" data-act="pick" data-g="' + g + '">' + g + '<small>' + gradeStatus(gdoc(g), grade, active) + '</small></button>'
   ).join('') + '</div><p class="muted small">' + weekLine() + '</p></div>';
   const d = gdoc(S.group), stage = memberReviewStage(d);
-  const canUpload = grade === 'first' && (active || !st().phase || st().phase === 'idle') && (!d || stage === 'first');
+  const canCorrectEmpty = grade === 'first' && active && !!d?.noPosts;
+  const canUpload = grade === 'first' && (active || !st().phase || st().phase === 'idle') && (!d || stage === 'first' || (canCorrectEmpty && S.emptyUpload === (d.revision || '')));
   const sun = sundayOf();
   const upload = canUpload ? '<section class="panel"><div class="head-row"><h2>' + H(S.group) + ' 글 등록</h2><span class="grow"></span>' +
-    (!d ? back : '') + '</div>' + copyInstructions() +
-    '<p class="muted">게시일 ' + E.fmtMD(E.addDays(sun, -6)) + '(월) ~ ' + E.fmtMD(sun) + '(일)</p>' + memberPasteFields(S.group, !!d) + '</section>' : '';
+    (!d || d.noPosts ? back : '') + '</div>' + copyInstructions() +
+    '<p class="muted">정리 기준 주간: ' + E.fmtMD(E.addDays(sun, -6)) + '(월) ~ ' + E.fmtMD(sun) + '(일) · 게시일 제한 없음</p>' + memberPasteFields(S.group, !!d) + '</section>' : '';
   if (!memberCanEdit(d, role, st().phase)) {
     if (upload) return upload;
     const message = !d ? '1학년이 담당 글을 등록하고 크로스체크를 완료하면 여기에 표시됩니다.' :
@@ -544,7 +544,8 @@ function viewMember() {
       !active ? '이 업무는 최종 검토 이후 단계로 넘어갔습니다.' :
       grade === 'first' ? '1학년 검토가 완료되었습니다. 2학년이 수정 내용을 이어서 검토합니다.' :
       '1학년이 크로스체크를 완료하면 수정한 정리본이 여기에 표시됩니다.';
-    return '<div class="center-box"><h2>' + H(S.group) + '</h2><p>' + message + '</p>' + back + '</div>';
+    const add = canCorrectEmpty ? '<button class="primary" data-act="addMissingPosts">담당 글 넣기</button>' : '';
+    return '<div class="center-box"><h2>' + H(S.group) + '</h2><p>' + message + '</p><div class="row-inline">' + add + back + '</div></div>';
   }
   S.editRevision = d.revision || '';
   const next = grade === 'first' ? '완료하면 2학년이 수정 내용을 이어서 검토합니다.' : '1학년이 검토한 내용을 바탕으로 확인해 주세요. 완료하면 법무부장이 최종 검토할 수 있습니다.';
@@ -852,6 +853,15 @@ app.addEventListener('click', async ev => {
     case 'closeSettings': S.view = ''; render(); break;
     case 'organize': await doOrganize(b.dataset.g); break;
     case 'emptyGroup': await doOrganize(b.dataset.g, true); break;
+    case 'addMissingPosts': {
+      const d = gdoc(S.group);
+      if (S.role === 'member' && st().phase === 'review' && d?.noPosts) {
+        S.emptyUpload = d.revision || '';
+        render();
+        document.getElementById('paste-' + GKEY[S.group])?.focus();
+      }
+      break;
+    }
     case 'del': case 'undel': case 'toggleDuplicate': rowAction(tr.dataset.scope, tr.dataset.id, act); break;
     case 'addRow': openAddRow(b.dataset.scope, b.dataset.pid, b.dataset.postGroup); break;
     case 'excl': case 'incl': postAction(b.dataset.scope, b.dataset.pid, b.dataset.postGroup, act); break;
@@ -903,7 +913,7 @@ app.addEventListener('change', ev => {
   if (t.dataset.xf) { editExtra(t.closest('tr').dataset.xid, t.dataset.xf, t.value); return; }
   if (t.dataset.file) { handleFiles(t.dataset.file, t.files); t.value = ''; return; }
   if (t.dataset.act === 'colors') { S.showColors = t.checked; render(); return; }
-  if (t.id === 'sunday') { const v = t.value; const el = document.getElementById('weekInfo'); if (el && v) el.textContent = E.fmtMD(E.addDays(v, -6)) + '(월) ~ ' + E.fmtMD(v) + '(일) 에 올라온 글만 씁니다'; }
+  if (t.id === 'sunday') { const v = t.value; const el = document.getElementById('weekInfo'); if (el && v) el.textContent = '정리 기준 주간: ' + E.fmtMD(E.addDays(v, -6)) + '(월) ~ ' + E.fmtMD(v) + '(일) · 게시일 제한 없음'; }
 });
 app.addEventListener('input', ev => {
   if(ev.target.id==='directory-search')filterDirectory(app,ev.target.value);
