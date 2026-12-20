@@ -158,6 +158,10 @@ const isMorningTitle = title => morningTitle.test(title) || morningAbsenceKeywor
 const isMorningSource = p => isMorningTitle(normalize(p.title)) || p.uploadGroup === '아침기' || groupOf(p.user) === '아침기';
 const dayHeading = /^(?:[•*-]\s*)?\[?\s*(\d{1,2})\s*일(?![가-힣A-Za-z0-9])/;
 const morningLate = /(?:(?:평일\s*)?(?:아침\s*기|신성|심신\s*수련)\s*)?지각|\blate\s+for\s+morning\s+exercise\b/i;
+const curfewAidKeyword = /통금\s*(?:위반\s*)?방조/;
+const noiseKeyword = /고성\s*방가/;
+const noiseArticle = C => C.articleList.find(a => a.toLowerCase() === 'auditory disturbance') || 'Auditory disturbance';
+const curfewArticle = C => C.articleList.find(a => a.toLowerCase() === 'violated curfew regulation') || 'Violated curfew regulation';
 const morningLateArticle = C => C.articleList.find(a => a.toLowerCase() === 'late for morning exercise') || 'Late for morning exercise';
 
 export function normalizeArticle(art) {
@@ -233,11 +237,15 @@ export function displayName(C, n) {
 const isNonName = (C, w) => C.nonNames.has(w) || w.includes('취하') || w.includes('기소');
 export function findArticle(C, s, poster) {
   const low = s.toLowerCase();
+  const curfewAid = curfewAidKeyword.exec(s);
+  if (curfewAid) return {art: curfewArticle(C), fixed: 3, kw: curfewAid[0]};
+  const noise = noiseKeyword.exec(s);
+  if (noise) return {art: noiseArticle(C), fixed: 2, kw: noise[0]};
   if (groupOf(poster) === '남사감' && /신성\s*지각/.test(s)) return {art: C.articleList.find(a => a.toLowerCase() === 'late for morning exercise') || 'late for morning exercise', fixed: undefined, kw: '신성지각'};
   const absence = morningAbsenceKeyword.exec(s);
   if (absence) return {art: MORNING_ABSENCE_ARTICLE, fixed: undefined, kw: absence[0]};
   if (groupOf(poster) === '남사감' && /지각/.test(s)) return {art: C.articleList.find(a => a.toLowerCase() === 'late for school 7') || 'Late for school 7', fixed: undefined, kw: '지각'};
-  if (groupOf(poster) === '남사감' && /통금\s*위반/.test(s)) return {art: C.articleList.find(a => a.toLowerCase() === 'violated curfew regulation') || 'Violated curfew regulation', fixed: 8, kw: s.match(/통금\s*위반/)[0]};
+  if (groupOf(poster) === '남사감' && /통금\s*위반/.test(s)) return {art: curfewArticle(C), fixed: 8, kw: s.match(/통금\s*위반/)[0]};
   for (const d of C.dict) {
     if (low.includes(d.kw.toLowerCase())) {
       const cond = d.poster;
@@ -345,9 +353,12 @@ export function parsePost(C, p) {
   const title = normalize(p.title);
   const morning = isMorningTitle(title);
   const morningDates = morning || p.uploadGroup === '아침기' || groupOf(poster) === '아침기';
-  const titleArticle = !morning ? '' : morningLate.test(title) ? morningLateArticle(C) : MORNING_ABSENCE_ARTICLE;
-  let curArt = titleArticle, datedArticle = false;
-  let curFixed, curStated, curMo = 0, curDy = 0, curWd = false;
+  const titleAid = !morning && curfewAidKeyword.test(title);
+  const titleNoise = !morning && !titleAid && noiseKeyword.test(title);
+  const titleArticle = titleAid ? curfewArticle(C) : titleNoise ? noiseArticle(C) : !morning ? '' : morningLate.test(title) ? morningLateArticle(C) : MORNING_ABSENCE_ARTICLE;
+  const titleFixed = titleAid ? 3 : titleNoise ? 2 : undefined;
+  let curArt = titleArticle, datedArticle = false, curAid = titleAid;
+  let curFixed = titleFixed, curStated, curMo = 0, curDy = 0, curWd = false;
   const postWd = p.title.includes('취하');
   const pending = [], local = [];
   const lines = normalize(p.text).split('\n');
@@ -366,9 +377,11 @@ export function parsePost(C, p) {
   for (const { ln, line, i, split } of segments) {
     const g = gradeHint(C, ln); if (g > 0) postHint = g;
     const per = new Map();
-    const maleCurfew = groupOf(poster) === '남사감' && (/통금\s*위반/.test(ln) || (!findArticle(C, ln, poster).art && curArt.toLowerCase() === 'violated curfew regulation'));
+    const lineArticle = findArticle(C, ln, poster);
+    const aidLine = curfewAidKeyword.test(lineArticle.kw) || (!lineArticle.art && curAid);
+    const maleCurfew = groupOf(poster) === '남사감' && (/통금\s*위반/.test(ln) || (!lineArticle.art && curArt.toLowerCase() === 'violated curfew regulation'));
     // Parenthesized names are separate 3-point defendants, not annotations.
-    const expanded = maleCurfew ? ln.replace(/\(([^()]*)\)/g, (whole, inner) => words(inner).some(([w]) => isKnown(C,w)) ? ' ' + inner + ' ' : whole) : ln;
+    const expanded = (maleCurfew || aidLine) ? ln.replace(/\(([^()]*)\)/g, (whole, inner) => words(inner).some(([w]) => isKnown(C,w)) ? ' ' + inner + ' ' : whole) : ln;
     const line2 = grabParens(C, expanded.replace(morningAbsenceKeyword, keyword => keyword.endsWith('불참') ? stripParens(keyword) : keyword), per, poster);
     let article = findArticle(C, line2, poster);
     if (morning || groupOf(poster) === '아침기') {
@@ -399,12 +412,12 @@ export function parsePost(C, p) {
     const lineWd = ln.includes('취하');
     const leadingDate = ds.length > 0 && (!names.length || !words(noParen.slice(0, ds[0][0] - 1)).some(([word]) => names.includes(word)));
     if (leadingDate && datedArticle && (ds[0][2] !== curMo || ds[0][3] !== curDy)) {
-      curArt = titleArticle; curFixed = undefined; curStated = undefined; curWd = false; datedArticle = false;
+      curArt = titleArticle; curAid = titleAid; curFixed = titleFixed; curStated = undefined; curWd = false; datedArticle = false;
     }
     if (art) {
       datedArticle = morning && (leadingDate || (names.length > 0 && curMo > 0));
-      curArt = art; curFixed = fixed; curStated = stated; curWd = lineWd;
-      for (const x of pending) { x.art = art; x.fixed = fixed; x.stated = stated; x.rep = rep; if (lineWd) x.wd = true; }
+      curArt = art; curFixed = fixed; curStated = stated; curWd = lineWd; curAid = curfewAidKeyword.test(kw);
+      for (const x of pending) { x.art = art; x.fixed = fixed; x.stated = stated; x.rep = rep; if (curAid) { x.curfewAid = true; x.ptsOv = 3; } if (lineWd) x.wd = true; }
       pending.length = 0;
     } else if (lineWd && names.length === 0) curWd = true;
     let lineMo = 0, lineDy = 0;
@@ -425,8 +438,9 @@ export function parsePost(C, p) {
         const k2 = numBefore(inner, '점'); if (k2 > 0) ptsOv = k2;
         const found = innerDates(inner); if (found.length > 0) dts = found;
       }
+      if (curAid) ptsOv = 3;
       for (const dd of dts) {
-        const x = { tok: t, hint, art: curArt, fixed: curFixed, stated: curStated, rep, mult, ptsOv, mo: dd[0], dy: dd[1], src: '',
+        const x = { tok: t, hint, art: curArt, fixed: curFixed, stated: curStated, rep, mult, ptsOv, ...(curAid ? {curfewAid: true} : {}), mo: dd[0], dy: dd[1], src: '',
           post: String(p.id), postDate: p.date, user: poster, line, ...(split ? { segment: ln } : {}), group: p.id + '|' + i, lineNo: i + 1, title: p.title,
           wd: postWd || curWd || lineWd };
         if (curArt === '') pending.push(x);
@@ -526,7 +540,7 @@ export function mentionsToRows(C, mentions, midStart = 0) {
     }
     const n = art ? m.rep * mult : 1;
     for (let k = 0; k < n; k++) {
-      rows.push({ name: nm, ambig, tok, date: d, art, pts, flags: flags.map(f => f.slice()), accuser: accuser(m.user), post: m.post, line: m.line, ...(m.segment ? { segment: m.segment } : {}),
+      rows.push({ name: nm, ambig, tok, date: d, art, pts, flags: flags.map(f => f.slice()), accuser: accuser(m.user), post: m.post, line: m.line, ...(m.segment ? { segment: m.segment } : {}), ...(m.curfewAid ? {curfewAid: true} : {}),
         dateDefaulted: m.src !== 'file' && groupOf(m.user) === '여사감' && !m.mo, group: m.group, mid: mid_, wd: !!m.wd, src: m.src, user: m.user, lineNo: m.lineNo, title: m.title || '', unassigned: !art });
     }
   }
@@ -731,7 +745,13 @@ export function applySourceRules(C, row) {
     r.art = C.articleList.find(a => a.toLowerCase() === 'late for school 7') || 'Late for school 7';
     if (!edited.has('pts')) { const pts = C.artPoints.get(r.art); if (typeof pts === 'number') r.pts = pts; }
   }
-  if (male && !edited.has('pts') && /^violated curfew regulation$/i.test(r.art || '')) r.pts = curfewPoints(line, r.tok || r.name);
+  const explicitAid = r.curfewAid || (curfewAidKeyword.test(line) && (!r.art || /^violated curfew regulation$/i.test(r.art)));
+  if (explicitAid) {
+    if (!edited.has('art')) {
+      r.art = curfewArticle(C); r.unassigned = false;
+      if (!edited.has('pts')) { r.pts = 3; r.flags = r.flags.filter(f => f[0] !== 'pts'); }
+    }
+  } else if (male && !edited.has('pts') && /^violated curfew regulation$/i.test(r.art || '')) r.pts = curfewPoints(line, r.tok || r.name);
   if (groupOf(r.user) === '여사감' && !edited.has('date') && (!r.date || r.dateDefaulted)) {
     r.date = C.femaleDefaultDate || C.baseDate;
     r.flags = r.flags.filter(f => f[0] !== 'date');

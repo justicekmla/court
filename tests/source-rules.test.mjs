@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import * as E from '../engine.js';
 import { ARTICLES } from '../manual.js';
 import { canonicalString, memberReviewStage, ownedRows } from '../review.js';
-const refs={roster:[{name:'이지효',grade:1},{name:'황예진',grade:1}],articles:[{art:'Late for school',pts:3},{art:'Late for school 7',pts:7},{art:'Violated curfew regulation',pts:8}],dict:[{kw:'지각',art:'Late for school'},{kw:'통금 위반',art:'Violated curfew regulation'}]};
+const refs={roster:[{name:'이지효',grade:1},{name:'황예진',grade:1}],articles:[{art:'Late for school',pts:3},{art:'Late for school 7',pts:7},{art:'Violated curfew regulation',pts:8},{art:'Auditory disturbance',pts:2}],dict:[{kw:'지각',art:'Late for school'},{kw:'통금 위반',art:'Violated curfew regulation'}]};
 const ctx=()=>Object.assign(E.makeCtx(refs,'2026-11-08'),{femaleDefaultDate:'2026-11-11'});
 const parse=(text,user='김대기')=>{const C=ctx(); return E.mentionsToRows(C,E.parsePost(C,{id:'1',date:'2026-11-08',user,title:'생활',text})).rows.map((r,i)=>({...r,id:'r'+i,seq:i}));};
 const row=(extra={})=>({id:'r',mid:1,seq:0,group:'1|0',user:'김대기',name:'이지효',tok:'이지효',date:'2026-11-05',art:'Violated curfew regulation',pts:8,line:'통금 위반 - 이지효(황예진)',flags:[],...extra});
@@ -53,6 +53,42 @@ test('male curfew keeps outside names at 8 and parenthesized names at 3',()=>{
  }
  assert.equal(E.compute(ctx(),parse('통금 위반 - 이지효')).list[0].pts,8);
  assert.equal(E.compute(ctx(),parse('통금 위반 - (황예진)')).list[0].pts,3);
+});
+
+test('pasted explicit curfew aiding means 3 points, including headings, title and spacing',()=>{
+ const curfew='Violated curfew regulation';
+ const copied=(text,user='김대기',title='생활')=>{
+  const C=ctx();
+  const [p]=E.parsePasted(['글','1','2026-11-08','12:00',user,title,'',text.replaceAll('\n','⏎')].join('\t'));
+  const rows=E.extractWeek(C,[p],'2026-11-02','2026-11-08').rows;
+  assert(rows.every(r=>r.art===curfew && r.pts===3));
+  return E.compute(C,rows).list;
+ };
+ for(const user of ['김대기','박주영','다른교사']){
+  for(const text of ['통금방조 - 이지효','통금 방조 - 이지효','통금위반방조 - 이지효','통금방조\n이지효, 황예진','통금 방조 - (황예진)']){
+   assert(copied(text,user).length);
+   assert(copied(text,user).every(r=>r.pts===3));
+  }
+  assert.deepEqual(copied('이지효',user,'통금방조 기소').map(r=>r.pts),[3]);
+ }
+ const mixed=E.compute(ctx(),parse('통금방조\n이지효\n통금 위반 - 황예진'));
+ assert.deepEqual(Object.fromEntries(mixed.list.map(r=>[r.name,r.pts])),{'이지효':3,'황예진':8});
+ const saved=row({line:'통금방조 - 이지효'});
+ assert.equal(E.compute(ctx(),[saved]).list[0].pts,3);
+ assert.equal(E.compute(ctx(),[{...saved,pts:5,edited:['pts']}]).list[0].pts,5);
+});
+
+test('pasted loud singing maps to Auditory disturbance at 2 points',()=>{
+ for(const user of ['김대기','박주영','다른교사']){
+  for(const [title,text] of [['생활','고성방가 - 이지효'],['생활','고성 방가 - 이지효'],['생활','고성방가\n이지효, 황예진'],['고성방가 기소','이지효']]){
+   const C=ctx(), [p]=E.parsePasted(['글','1','2026-11-08','12:00',user,title,'',text.replaceAll('\n','⏎')].join('\t'));
+   const rows=E.compute(C,E.extractWeek(C,[p],'2026-11-02','2026-11-08').rows).list;
+   assert(rows.length);
+   assert(rows.every(r=>r.art==='Auditory disturbance' && r.pts===2));
+  }
+ }
+ const mixed=E.compute(ctx(),parse('통금방조 - 이지효\n고성방가 - 황예진'));
+ assert.deepEqual(Object.fromEntries(mixed.list.map(r=>[r.name,[r.art,r.pts]])),{'이지효':['Violated curfew regulation',3],'황예진':['Auditory disturbance',2]});
 });
 test('female explicit dates stay explicit, missing dates use chief date',()=>{
  assert.equal(parse('지각 - 이지효','박주영')[0].date,'2026-11-11');
